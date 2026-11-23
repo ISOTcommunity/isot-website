@@ -175,7 +175,7 @@
     </div>
 
     <!-- Manual Add Song Form for Walk-ups -->
-    <div class="card card-glass" style="margin-bottom: 20px;">
+    <div class="card card-glass" id="walkupCard" style="margin-bottom: 20px;" hidden>
       <h3 style="font-size: 1rem; margin-bottom: 12px;"><i class="fa-solid fa-plus text-pink" style="margin-right: 6px;"></i> Add Walk-Up Singer</h3>
       <form id="manualAddForm" onsubmit="addManualSinger(event)" style="display: flex; gap: 10px;">
         <input type="text" id="walkupSong" placeholder="Song & Singer (e.g. Volare - Marco)" required style="flex: 1;" />
@@ -224,6 +224,13 @@
 
     async function initKjController() {
       await requireAuth({ staff: true });
+
+      // Walk-up singers: Amir only (23 Nov 2026). The database refuses the others too (089).
+      try {
+        const { data: { user } } = await db.auth.getUser();
+        const isAmir = (user?.email || '').toLowerCase() === 'amirhosseinshokouhipour@gmail.com';
+        document.getElementById('walkupCard').hidden = !isAmir;
+      } catch (_) {}
 
       const { data, error } = await db.rpc('tonight_karaoke');
       if (error) console.error('Could not resolve tonight:', error.message);
