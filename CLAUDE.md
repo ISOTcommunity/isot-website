@@ -95,3 +95,10 @@ git add -A
 git commit -m "Description of changes"
 git push origin main
 ```
+
+## Membership, Assembly & Payments (updated Nov 2026)
+- Stripe live and verified (22 Oct); first real payment = Amir's €10 renewal.
+- Online application is the full form since migration 076 (`bbde563`): `app/apply.html` → `api/membership-apply.js` → PDF from `api/_lib/admission-pdf.js` → private bucket `admission-forms`.
+- Assembly & Voting page (`9c52205`, 2026-11-17): elections and motions, secret one-member-one-vote, Board setup and notice (`app/assembly.html`).
+- Budget Builder (`382adec`, 2026-09-30): student money plan for Turin (`app/budget.html`).
+- Run section (`8551716`, 2026-09-28): GPS tracking, step counter, OpenStreetMap basemap, and trail share image.
