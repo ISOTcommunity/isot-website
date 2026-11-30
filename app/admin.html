@@ -1041,7 +1041,7 @@ Motto: "Live globally, connect locally."
     // Deliberately not cache.venues — the Venues section caches a wider column set
     // under that key, and sharing it would leave that page missing fields.
     if (!cache.venueOptions) {
-      const { data, error } = await db.from('venues').select('id, name').eq('active', true).order('name');
+      const { data, error } = await db.from('venues').select('id, name, active').order('name');
       if (error) { el.innerHTML = eventsSubNav() + fail(error.message); return; }
       cache.venueOptions = data || [];
     }
@@ -1095,7 +1095,8 @@ Motto: "Live globally, connect locally."
           <div class="field">
             <label for="fVenue">Venue</label>
             <select id="fVenue">
-              ${cache.venueOptions.map(v => `<option value="${val(v.id)}" ${v.id === e.venue_id ? 'selected' : ''}>
+              ${/* keep the event's own venue even if inactive (SAA, Metro Marconi), or saving moves it */
+                cache.venueOptions.filter(v => v.active || v.id === e.venue_id).map(v => `<option value="${val(v.id)}" ${v.id === e.venue_id ? 'selected' : ''}>
                 ${escapeHtml(v.name)}</option>`).join('')}
             </select>
           </div>
