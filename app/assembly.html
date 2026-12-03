@@ -92,7 +92,7 @@
   <script src="vendor/supabase.js"></script>
   <script src="js/isot.js"></script>
   <script>
-    let me = null, state = null, el = null, tab = null;
+    let me = null, state = null, el = null, tab = null, px = null;
     const alertEl = () => document.getElementById('alert');
     const when = (iso) => new Date(iso).toLocaleString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Rome' });
     const fail = (error) => setAlert(alertEl(), (error.message || 'Something went wrong').replace(/^.*?:\s*/, ''), 'error');
@@ -111,6 +111,9 @@
           : '<p>Voting is for ISOT APS members. <a href="apply.html" style="color:var(--pink)">Apply to become one</a>.</p>';
         return;
       }
+      // Proxies (094). If that migration is not run yet, the page works without them.
+      const pr = await db.rpc('assembly_proxy_state', { p_vote: el.id });
+      px = pr.error ? null : pr.data;
       document.getElementById('elTitle').innerHTML = `<i class="fa-solid fa-check-to-slot text-gold" style="margin-right:6px"></i>${escapeHtml(el.title)}`;
       const stateTxt = el.state === 'open' ? '<b style="color:var(--green)">Voting is open</b>'
                      : el.state === 'closed' ? '<b>Voting is closed</b>' : `Voting opens <b>${when(el.opens_at)}</b>`;
@@ -153,7 +156,11 @@
     function voteHtml() {
       if (el.state === 'upcoming') return `<p>Voting opens <b>${when(el.opens_at)}</b>.</p><p class="meta">Look at the candidates now, so you are ready.</p>`;
       if (el.state === 'closed') return '<p>Voting is closed. See the <a href="#results" onclick="go(\'results\');return false" style="color:var(--pink)">results</a>.</p>';
-      if (el.i_voted) return '<p style="font-weight:700;color:var(--green);margin:0"><i class="fa-solid fa-circle-check"></i> Your vote is recorded. It is secret and final. Thank you!</p>';
+      if (px && px.given_to) return `<p style="margin-top:0"><i class="fa-solid fa-hand-holding-heart text-gold"></i> You gave your vote to <b>${escapeHtml(px.given_to.name)}</b>.</p>` +
+        (px.given_to.used ? '<p class="meta">They have voted for you. Your vote is final.</p>'
+          : '<p class="meta">They have not voted for you yet.</p><button class="btn btn-sm btn-outline" style="width:auto" onclick="proxyWithdraw()">Take my vote back</button>');
+      const held = proxyBallotsHtml();
+      if (el.i_voted) return '<p style="font-weight:700;color:var(--green);margin:0"><i class="fa-solid fa-circle-check"></i> Your vote is recorded. It is secret and final. Thank you!</p>' + held;
       if (!state.eligible) return state.is_member
         ? '<p><i class="fa-solid fa-triangle-exclamation text-gold"></i> Your annual fee is not recorded as paid, so you cannot vote. Tell the Board now if this is a mistake.</p>'
         : '<p>Voting is for ISOT APS members with a paid annual fee.</p>';
@@ -163,7 +170,38 @@
         <span><b>${escapeHtml(o.label)}</b>${o.statement ? `<small>${escapeHtml(o.statement)}</small>` : ''}</span></label>`).join('');
       return `<p style="margin-top:0"><b>Tick up to ${el.max_choices} candidates.</b> <span class="meta">Secret · one vote · can't be changed. Ticking nothing sends a blank ballot.</span></p>
         ${opts}
-        <button class="btn btn-pink" style="margin-top:12px" onclick="cast(this)"><i class="fa-solid fa-check-to-slot"></i> Cast my vote</button>`;
+        <button class="btn btn-pink" style="margin-top:12px" onclick="cast(this)"><i class="fa-solid fa-check-to-slot"></i> Cast my vote</button>
+        ${held}${giveHtml()}`;
+    }
+
+    // ── Proxies (Statute Art. 18: written proxy, max 3 per member) ──
+    function ballotOpts(name) {
+      const type = el.max_choices > 1 ? 'checkbox' : 'radio';
+      return el.options.map((o) => `<label class="opt"><input type="${type}" name="${name}" value="${o.id}" onchange="limit(this)" />
+        <span><b>${escapeHtml(o.label)}</b></span></label>`).join('');
+    }
+    function proxyBallotsHtml() {
+      if (!px || !px.held.length) return '';
+      return px.held.map((g) => `<div style="margin-top:18px;padding-top:14px;border-top:1px solid var(--border-light)">
+        <h4 style="margin:0 0 6px;font-size:0.95rem"><i class="fa-solid fa-hand-holding-heart text-gold"></i> Proxy vote for ${escapeHtml(g.name)}</h4>
+        ${g.used ? '<p class="meta" style="color:var(--green)">Cast. Secret and final.</p>'
+          : `<p class="meta">${escapeHtml(g.name)} gave you their vote. Tick up to ${el.max_choices}, as they asked you to.</p>
+             ${ballotOpts('px-' + g.id)}
+             <button class="btn btn-pink" style="margin-top:10px" onclick="castProxy('${g.id}', this)">Cast the vote for ${escapeHtml(g.name)}</button>`}
+      </div>`).join('');
+    }
+    function memberOptions(exclude) {
+      return (px.members || []).filter((m) => !exclude.includes(m.id))
+        .map((m) => `<option value="${m.id}">${escapeHtml(m.name)}</option>`).join('');
+    }
+    function giveHtml() {
+      if (!px || px.held.length || !state.eligible) return '';
+      return `<details style="margin-top:20px;padding-top:12px;border-top:1px solid var(--border-light)">
+        <summary style="cursor:pointer;font-weight:600">Can't vote? Give your vote to another member</summary>
+        <p class="meta">A written proxy (Statute Art. 18). They vote for you, secretly. Each member can hold at most 3. You can take it back until they use it.</p>
+        <select id="pxHolder" style="width:100%"><option value="">Choose a member…</option>${memberOptions([me.id])}</select>
+        <button class="btn btn-outline" style="margin-top:10px" onclick="proxyGive(this)">Give my vote</button>
+      </details>`;
     }
 
     function resultsHtml() {
@@ -186,12 +224,20 @@
         <div style="display:flex;gap:8px;flex-wrap:wrap" class="no-print">
           ${el.state === 'open' ? '<button class="btn btn-sm btn-outline" style="width:auto" onclick="closeVote()">Close voting now</button>' : ''}
           <button class="btn btn-sm btn-outline" style="width:auto" onclick="showRecord()">Who voted (for the minutes)</button>
-        </div><div id="rec"></div>`;
+        </div><div id="rec"></div>
+        ${px ? `<h4 style="margin:20px 0 6px;font-size:0.95rem">Proxies</h4>
+        ${(px.all || []).map((x) => `<div class="cand" style="display:flex;justify-content:space-between;gap:8px;align-items:center">
+            <span><b>${escapeHtml(x.grantor)}</b> → ${escapeHtml(x.holder)}<span class="dim">${x.paper ? ' · paper' : ''}${x.used ? ' · used' : ''}</span></span>
+            ${x.used ? '' : `<button class="btn btn-sm btn-outline" style="width:auto" onclick="proxyWithdraw('${x.grantor_id}')">Remove</button>`}</div>`).join('') || '<p class="meta">None yet.</p>'}
+        <p class="meta" style="margin-top:14px">Record a signed paper proxy:</p>
+        <select id="pxG" style="width:100%"><option value="">Member giving the vote…</option>${memberOptions([])}</select>
+        <select id="pxH" style="width:100%;margin-top:8px"><option value="">Member who votes for them…</option>${memberOptions([])}</select>
+        <button class="btn btn-sm btn-outline" style="width:auto;margin-top:8px" onclick="proxyRecord(this)">Record proxy</button>` : ''}`;
     }
 
     window.limit = (box) => {
       if (box.type !== 'checkbox') return;
-      if (document.querySelectorAll('input[name="ballot"]:checked').length > el.max_choices) {
+      if (document.querySelectorAll(`input[name="${box.name}"]:checked`).length > el.max_choices) {
         box.checked = false; setAlert(alertEl(), `You can tick at most ${el.max_choices}.`, 'info');
       }
     };
@@ -225,6 +271,47 @@
       load();
     };
 
+    window.castProxy = async (gid, btn) => {
+      const g = px.held.find((x) => x.id === gid);
+      const picked = [...document.querySelectorAll(`input[name="px-${gid}"]:checked`)].map((b) => b.value);
+      const names = picked.map((p) => el.options.find((o) => o.id === p).label);
+      if (!confirm(`Vote FOR ${g.name}:\n\n${picked.length ? names.join('\n') : 'BLANK ballot'}\n\nSecret and cannot be changed. Send it?`)) return;
+      const restore = busy(btn, 'Sending…');
+      const { error } = await db.rpc('assembly_cast_proxy', { p_vote: el.id, p_grantor: gid, p_options: picked });
+      restore();
+      if (error) return fail(error);
+      setAlert(alertEl(), `The vote for ${escapeHtml(g.name)} is recorded.`, 'success');
+      load();
+    };
+    window.proxyGive = async (btn) => {
+      const h = document.getElementById('pxHolder').value;
+      if (!h) return setAlert(alertEl(), 'Choose a member first.', 'info');
+      const name = px.members.find((m) => m.id === h).name;
+      if (!confirm(`Give your vote to ${name}? They will vote for you, secretly.`)) return;
+      const restore = busy(btn, 'Saving…');
+      const { error } = await db.rpc('assembly_proxy_give', { p_vote: el.id, p_holder: h, p_grantor: null });
+      restore();
+      if (error) return fail(error);
+      setAlert(alertEl(), `${escapeHtml(name)} can now vote for you. They got a notification.`, 'success');
+      load();
+    };
+    window.proxyRecord = async (btn) => {
+      const g = document.getElementById('pxG').value, h = document.getElementById('pxH').value;
+      if (!g || !h) return setAlert(alertEl(), 'Choose both members.', 'info');
+      const restore = busy(btn, 'Saving…');
+      const { error } = await db.rpc('assembly_proxy_give', { p_vote: el.id, p_holder: h, p_grantor: g });
+      restore();
+      if (error) return fail(error);
+      setAlert(alertEl(), 'Proxy recorded. Keep the signed paper for the minutes.', 'success');
+      load();
+    };
+    window.proxyWithdraw = async (gid) => {
+      if (!confirm('Cancel this proxy?')) return;
+      const { error } = await db.rpc('assembly_proxy_withdraw', { p_vote: el.id, p_grantor: gid || null });
+      if (error) return fail(error);
+      load();
+    };
+
     window.closeVote = async () => {
       if (!confirm('Close voting now? Nobody can vote after this, and the result is shown to all members.')) return;
       const { error } = await db.rpc('assembly_vote_close', { p_vote: el.id });
@@ -248,7 +335,7 @@
       document.getElementById('headerAvatar').innerHTML = renderUserAvatarHtml(me, 36);
       await load();
       // Voting opens and closes by the clock: refresh the state every minute.
-      setInterval(() => { if (!document.querySelector('#pane input:checked, #pane textarea:focus')) load(); }, 60000);
+      setInterval(() => { if (!document.querySelector('#pane input:checked, #pane textarea:focus, #pane details[open], #pane select:focus') && !(document.getElementById('pxG')?.value || document.getElementById('pxH')?.value)) load(); }, 60000);
     })();
   </script>
 </body>
