@@ -51,6 +51,10 @@
     .tabs button i { font-size:1rem; }
     .tabs button.on { background:var(--pink); color:#FFF; }
     .tabs button[hidden] { display:none; }
+    .card-lite { padding:14px; border:1px solid var(--border-light); border-radius:14px; background:rgba(255,255,255,0.03); }
+    .chip { font-size:0.7rem; padding:3px 8px; border-radius:999px; border:1px solid var(--border-light); white-space:nowrap; }
+    .chip.open { color:var(--green); border-color:var(--green); }
+    .tabs button { font-size:0.7rem !important; }
     .cand { padding:12px 0; border-bottom:1px solid var(--border-light); }
     .cand:last-child { border-bottom:0; }
   </style>
@@ -81,7 +85,8 @@
 
     <nav class="tabs" role="tablist" aria-label="Election">
       <button type="button" role="tab" data-tab="candidates" onclick="go('candidates')"><i class="fa-solid fa-users"></i><span>Candidates</span></button>
-      <button type="button" role="tab" data-tab="vote" onclick="go('vote')"><i class="fa-solid fa-check-to-slot"></i><span>Vote</span></button>
+      <button type="button" role="tab" data-tab="vote" onclick="go('vote')"><i class="fa-solid fa-check-to-slot"></i><span>Election</span></button>
+      <button type="button" role="tab" data-tab="meeting" onclick="go('meeting')"><i class="fa-solid fa-people-group"></i><span>Meeting</span></button>
       <button type="button" role="tab" data-tab="results" onclick="go('results')"><i class="fa-solid fa-chart-simple"></i><span>Results</span></button>
       <button type="button" role="tab" data-tab="board" onclick="go('board')" hidden id="boardTab"><i class="fa-solid fa-gavel"></i><span>Board</span></button>
     </nav>
@@ -92,35 +97,52 @@
   <script src="vendor/supabase.js"></script>
   <script src="js/isot.js"></script>
   <script>
-    let me = null, state = null, el = null, tab = null, px = null;
+    let me = null, state = null, el = null, tab = null, px = null, motions = [], pxm = {}, meetPx = null;
     const alertEl = () => document.getElementById('alert');
     const when = (iso) => new Date(iso).toLocaleString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Rome' });
+    const hm = (iso) => new Date(iso).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Rome' });
     const fail = (error) => setAlert(alertEl(), (error.message || 'Something went wrong').replace(/^.*?:\s*/, ''), 'error');
     const pane = () => document.getElementById('pane');
+    const TABS = ['candidates', 'vote', 'meeting', 'results', 'board'];
+
+    async function proxyState(id) {
+      const r = await db.rpc('assembly_proxy_state', { p_vote: id });
+      return r.error ? null : r.data;
+    }
 
     async function load() {
       const { data, error } = await db.rpc('assembly_votes_list');
       if (error) { pane().innerHTML = '<p class="dim">Voting is not set up yet.</p>'; return; }
       state = data;
-      // The page is the Board election: the newest election only.
       el = (data.votes || []).find((v) => v.kind === 'election') || null;
+      // Meeting votes (budget approval etc.): open first, then the closed ones.
+      motions = (data.votes || []).filter((v) => v.kind === 'motion')
+        .sort((a, b) => (a.state === 'closed') - (b.state === 'closed') || new Date(b.opens_at) - new Date(a.opens_at));
       document.getElementById('boardTab').hidden = !data.is_board;
-      if (!el) {
-        document.getElementById('elMeta').textContent = data.is_member || data.is_board ? 'No election is open.' : '';
-        pane().innerHTML = data.is_member || data.is_board ? '<p class="dim">When the Board opens an election you get a notification.</p>'
+
+      px = el ? await proxyState(el.id) : null;
+      pxm = {};
+      await Promise.all(motions.filter((m) => m.state !== 'closed').map(async (m) => { pxm[m.id] = await proxyState(m.id); }));
+      // The member's delegation for the meeting: from any vote that is still open.
+      meetPx = Object.values(pxm).find(Boolean) || (el && el.state !== 'closed' ? px : null);
+
+      if (!el && !motions.length) {
+        document.getElementById('elMeta').textContent = data.is_member || data.is_board ? 'No vote is open.' : '';
+        pane().innerHTML = data.is_member || data.is_board ? '<p class="dim">When the Board opens a vote you get a notification.</p>'
           : '<p>Voting is for ISOT APS members. <a href="apply.html" style="color:var(--pink)">Apply to become one</a>.</p>';
+        if (data.is_board) go(tab || 'board', true);
         return;
       }
-      // Proxies (094). If that migration is not run yet, the page works without them.
-      const pr = await db.rpc('assembly_proxy_state', { p_vote: el.id });
-      px = pr.error ? null : pr.data;
-      document.getElementById('elTitle').innerHTML = `<i class="fa-solid fa-check-to-slot text-gold" style="margin-right:6px"></i>${escapeHtml(el.title)}`;
-      const stateTxt = el.state === 'open' ? '<b style="color:var(--green)">Voting is open</b>'
-                     : el.state === 'closed' ? '<b>Voting is closed</b>' : `Voting opens <b>${when(el.opens_at)}</b>`;
-      document.getElementById('elMeta').innerHTML = `${stateTxt} · ${el.seats} seats · until ${when(el.closes_at)} (Italian time)<br>${el.voted} of ${state.members} members have voted.`;
+      if (el) {
+        document.getElementById('elTitle').innerHTML = `<i class="fa-solid fa-check-to-slot text-gold" style="margin-right:6px"></i>${escapeHtml(el.title)}`;
+        const stateTxt = el.state === 'open' ? '<b style="color:var(--green)">Voting is open</b>'
+                       : el.state === 'closed' ? '<b>Voting is closed</b>' : `Voting opens <b>${when(el.opens_at)}</b>`;
+        document.getElementById('elMeta').innerHTML = `${stateTxt} · ${el.seats} seats · until ${when(el.closes_at)} (Italian time)<br>${el.voted} of ${state.members} members have voted.`;
+      }
+      const openMotion = motions.some((m) => m.state === 'open');
       const wanted = (location.hash || '').slice(1);
-      go(tab || (['candidates','vote','results','board'].includes(wanted) ? wanted
-               : el.state === 'closed' ? 'results' : el.state === 'open' ? 'vote' : 'candidates'), true);
+      go(tab || (TABS.includes(wanted) ? wanted : openMotion ? 'meeting'
+               : !el ? 'meeting' : el.state === 'closed' ? 'results' : el.state === 'open' ? 'vote' : 'candidates'), true);
     }
 
     window.go = (t, quiet) => {
@@ -130,10 +152,12 @@
       document.querySelectorAll('.tabs button').forEach((b) => {
         const on = b.dataset.tab === t; b.classList.toggle('on', on); b.setAttribute('aria-selected', on);
       });
-      if (!el) return;
-      pane().innerHTML = t === 'candidates' ? candidatesHtml() : t === 'vote' ? voteHtml() : t === 'results' ? resultsHtml() : boardHtml();
+      const noEl = '<p class="dim">There is no Board election.</p>';
+      pane().innerHTML = t === 'meeting' ? meetingHtml() : t === 'board' ? boardHtml()
+        : !el ? noEl : t === 'candidates' ? candidatesHtml() : t === 'vote' ? voteHtml() : resultsHtml();
     };
 
+    /* ── Election ─────────────────────────────────────────────────────── */
     function candidatesHtml() {
       const mine = el.options.find((o) => o.mine);
       const list = el.options.length
@@ -153,55 +177,41 @@
       return `<p class="meta" style="margin-top:0">${head}</p>${list}${form}`;
     }
 
+    function ballotOpts(v, name) {
+      const type = v.max_choices > 1 ? 'checkbox' : 'radio';
+      return v.options.map((o) => `<label class="opt"><input type="${type}" name="${name}" value="${o.id}" data-max="${v.max_choices}" onchange="limit(this)" />
+        <span><b>${escapeHtml(o.label)}</b>${o.statement && v.kind === 'election' ? `<small>${escapeHtml(o.statement)}</small>` : ''}</span></label>`).join('');
+    }
+
+    // Ballots this member casts for others (delegations held), for vote v.
+    function heldBallotsHtml(v, p) {
+      if (!p || !p.held.length || v.state !== 'open') return '';
+      return p.held.map((g) => `<div style="margin-top:14px;padding-top:12px;border-top:1px dashed var(--border-light)">
+        <div style="font-weight:600;font-size:0.9rem"><i class="fa-solid fa-hand-holding-heart text-gold"></i> Vote for ${escapeHtml(g.name)} (delegated to you)</div>
+        ${g.used ? '<p class="meta" style="color:var(--green)">Cast. Secret and final.</p>'
+          : `${ballotOpts(v, 'px-' + v.id + '-' + g.id)}
+             <button class="btn btn-sm btn-pink" style="width:auto;margin-top:8px" onclick="castFor('${v.id}','${g.id}', this)">Cast the vote for ${escapeHtml(g.name)}</button>`}
+      </div>`).join('');
+    }
+
     function voteHtml() {
       if (el.state === 'upcoming') return `<p>Voting opens <b>${when(el.opens_at)}</b>.</p><p class="meta">Look at the candidates now, so you are ready.</p>`;
       if (el.state === 'closed') return '<p>Voting is closed. See the <a href="#results" onclick="go(\'results\');return false" style="color:var(--pink)">results</a>.</p>';
-      if (px && px.given_to) return `<p style="margin-top:0"><i class="fa-solid fa-hand-holding-heart text-gold"></i> You gave your vote to <b>${escapeHtml(px.given_to.name)}</b>.</p>` +
-        (px.given_to.used ? '<p class="meta">They have voted for you. Your vote is final.</p>'
-          : '<p class="meta">They have not voted for you yet.</p><button class="btn btn-sm btn-outline" style="width:auto" onclick="proxyWithdraw()">Take my vote back</button>');
-      const held = proxyBallotsHtml();
+      if (px && px.given_to) return delegatedMsg(px.given_to);
+      const held = heldBallotsHtml(el, px);
       if (el.i_voted) return '<p style="font-weight:700;color:var(--green);margin:0"><i class="fa-solid fa-circle-check"></i> Your vote is recorded. It is secret and final. Thank you!</p>' + held;
-      if (!state.eligible) return state.is_member
-        ? '<p><i class="fa-solid fa-triangle-exclamation text-gold"></i> Your annual fee is not recorded as paid, so you cannot vote. Tell the Board now if this is a mistake.</p>'
-        : '<p>Voting is for ISOT APS members with a paid annual fee.</p>';
+      if (!state.eligible) return notEligible();
       if (!el.options.length) return '<p class="meta">There are no candidates.</p>';
-      const type = el.max_choices > 1 ? 'checkbox' : 'radio';
-      const opts = el.options.map((o) => `<label class="opt"><input type="${type}" name="ballot" value="${o.id}" onchange="limit(this)" />
-        <span><b>${escapeHtml(o.label)}</b>${o.statement ? `<small>${escapeHtml(o.statement)}</small>` : ''}</span></label>`).join('');
       return `<p style="margin-top:0"><b>Tick up to ${el.max_choices} candidates.</b> <span class="meta">Secret · one vote · can't be changed. Ticking nothing sends a blank ballot.</span></p>
-        ${opts}
-        <button class="btn btn-pink" style="margin-top:12px" onclick="cast(this)"><i class="fa-solid fa-check-to-slot"></i> Cast my vote</button>
-        ${held}${giveHtml()}`;
+        ${ballotOpts(el, 'ballot-' + el.id)}
+        <button class="btn btn-pink" style="margin-top:12px" onclick="cast('${el.id}', this)"><i class="fa-solid fa-check-to-slot"></i> Cast my vote</button>${held}`;
     }
 
-    // ── Proxies (Statute Art. 18: written proxy, max 3 per member) ──
-    function ballotOpts(name) {
-      const type = el.max_choices > 1 ? 'checkbox' : 'radio';
-      return el.options.map((o) => `<label class="opt"><input type="${type}" name="${name}" value="${o.id}" onchange="limit(this)" />
-        <span><b>${escapeHtml(o.label)}</b></span></label>`).join('');
-    }
-    function proxyBallotsHtml() {
-      if (!px || !px.held.length) return '';
-      return px.held.map((g) => `<div style="margin-top:18px;padding-top:14px;border-top:1px solid var(--border-light)">
-        <h4 style="margin:0 0 6px;font-size:0.95rem"><i class="fa-solid fa-hand-holding-heart text-gold"></i> Proxy vote for ${escapeHtml(g.name)}</h4>
-        ${g.used ? '<p class="meta" style="color:var(--green)">Cast. Secret and final.</p>'
-          : `<p class="meta">${escapeHtml(g.name)} gave you their vote. Tick up to ${el.max_choices}, as they asked you to.</p>
-             ${ballotOpts('px-' + g.id)}
-             <button class="btn btn-pink" style="margin-top:10px" onclick="castProxy('${g.id}', this)">Cast the vote for ${escapeHtml(g.name)}</button>`}
-      </div>`).join('');
-    }
-    function memberOptions(exclude) {
-      return (px.members || []).filter((m) => !exclude.includes(m.id))
-        .map((m) => `<option value="${m.id}">${escapeHtml(m.name)}</option>`).join('');
-    }
-    function giveHtml() {
-      if (!px || px.held.length || !state.eligible) return '';
-      return `<details style="margin-top:20px;padding-top:12px;border-top:1px solid var(--border-light)">
-        <summary style="cursor:pointer;font-weight:600">Can't vote? Give your vote to another member</summary>
-        <p class="meta">A written proxy (Statute Art. 18). They vote for you, secretly. Each member can hold at most 3. You can take it back until they use it.</p>
-        <select id="pxHolder" style="width:100%"><option value="">Choose a member…</option>${memberOptions([me.id])}</select>
-        <button class="btn btn-outline" style="margin-top:10px" onclick="proxyGive(this)">Give my vote</button>
-      </details>`;
+    function resultRows(v) {
+      const rows = v.kind === 'motion' ? v.options : [...v.options].sort((a, b) => b.votes - a.votes);
+      const top = Math.max(1, ...rows.map((r) => Number(r.votes)));
+      return rows.map((r) => `<div class="res"><div style="display:flex;justify-content:space-between"><b>${escapeHtml(r.label)}</b><span>${r.votes}</span></div>
+          <div class="bar"><i style="width:${Math.round(100 * r.votes / top)}%"></i></div></div>`).join('');
     }
 
     function resultsHtml() {
@@ -209,7 +219,6 @@
       const rows = [...el.options].sort((a, b) => b.votes - a.votes);
       const top = Math.max(1, ...rows.map((r) => Number(r.votes)));
       const seats = Number(el.seats);
-      // A tie on the last seat is the Assembly's to settle, so nobody on the tied line is marked.
       const cut = rows.length > seats && rows[seats - 1].votes === rows[seats].votes ? rows[seats].votes : -1;
       const html = rows.map((r, i) => {
         const win = i < seats && Number(r.votes) > 0 && Number(r.votes) !== Number(cut);
@@ -219,40 +228,117 @@
       return `${html}<p class="meta">${el.voted} ballots · ${el.blank} blank.${cut >= 0 ? ' <b style="color:var(--gold,#FFB81F)">Tie on the last seat: the Assembly decides.</b>' : ''}</p>`;
     }
 
-    function boardHtml() {
-      return `<p class="meta" style="margin-top:0">Only the Board sees this tab.</p>
-        <div style="display:flex;gap:8px;flex-wrap:wrap" class="no-print">
-          ${el.state === 'open' ? '<button class="btn btn-sm btn-outline" style="width:auto" onclick="closeVote()">Close voting now</button>' : ''}
-          <button class="btn btn-sm btn-outline" style="width:auto" onclick="showRecord()">Who voted (for the minutes)</button>
-        </div><div id="rec"></div>
-        ${px ? `<h4 style="margin:20px 0 6px;font-size:0.95rem">Proxies</h4>
-        ${(px.all || []).map((x) => `<div class="cand" style="display:flex;justify-content:space-between;gap:8px;align-items:center">
-            <span><b>${escapeHtml(x.grantor)}</b> → ${escapeHtml(x.holder)}<span class="dim">${x.paper ? ' · paper' : ''}${x.used ? ' · used' : ''}</span></span>
-            ${x.used ? '' : `<button class="btn btn-sm btn-outline" style="width:auto" onclick="proxyWithdraw('${x.grantor_id}')">Remove</button>`}</div>`).join('') || '<p class="meta">None yet.</p>'}
-        <p class="meta" style="margin-top:14px">Record a signed paper proxy:</p>
-        <select id="pxG" style="width:100%"><option value="">Member giving the vote…</option>${memberOptions([])}</select>
-        <select id="pxH" style="width:100%;margin-top:8px"><option value="">Member who votes for them…</option>${memberOptions([])}</select>
-        <button class="btn btn-sm btn-outline" style="width:auto;margin-top:8px" onclick="proxyRecord(this)">Record proxy</button>` : ''}`;
+    /* ── Meeting votes (budget approval, etc.) + delegation ──────────── */
+    const notEligible = () => state.is_member
+      ? '<p><i class="fa-solid fa-triangle-exclamation text-gold"></i> Your annual fee is not recorded as paid, so you cannot vote. Tell the Board now if this is a mistake.</p>'
+      : '<p>Voting is for ISOT APS members with a paid annual fee.</p>';
+    const delegatedMsg = (g) => `<p style="margin-top:0"><i class="fa-solid fa-hand-holding-heart text-gold"></i> You delegated your vote to <b>${escapeHtml(g.name)}</b>. They vote for you.</p>`;
+
+    function delegationHtml() {
+      if (!state.eligible || !meetPx) return '';
+      if (meetPx.given_to) return `<div class="card-lite" style="margin-bottom:14px">${delegatedMsg(meetPx.given_to)}
+        <button class="btn btn-sm btn-outline" style="width:auto" onclick="undelegate()">Take my vote back</button>
+        <p class="meta">Votes they already cast for you stay counted.</p></div>`;
+      if (meetPx.held.length) return `<p class="meta" style="margin-top:0"><i class="fa-solid fa-hand-holding-heart text-gold"></i> You vote for: <b>${meetPx.held.map((g) => escapeHtml(g.name)).join(', ')}</b> (max 3). Their ballots are under each vote.</p>`;
+      return `<details style="margin-bottom:14px">
+        <summary style="cursor:pointer;font-weight:600">Can't be at the meeting? Delegate your vote</summary>
+        <p class="meta">A written proxy (Statute Art. 18): the member you choose votes for you on every vote of the meeting. Each member can hold at most 3. You can take it back.</p>
+        <select id="pxHolder" style="width:100%"><option value="">Choose a member…</option>${memberOptions([me.id])}</select>
+        <button class="btn btn-outline" style="margin-top:10px" onclick="delegate(this)">Delegate my vote</button>
+      </details>`;
     }
 
+    function motionHtml(m) {
+      const p = pxm[m.id];
+      const chip = m.state === 'open' ? '<span class="chip open">Open</span>' : m.state === 'closed' ? '<span class="chip closed">Closed</span>' : '<span class="chip">Opens ' + hm(m.opens_at) + '</span>';
+      let body = '';
+      if (m.state === 'closed') body = resultRows(m) + `<p class="meta">${m.voted} votes cast · ${m.blank} blank.</p>`;
+      else if (m.state === 'upcoming') body = `<p class="meta">Opens ${when(m.opens_at)}.</p>`;
+      else if (p && p.given_to) body = `<p class="meta">${escapeHtml(p.given_to.name)} votes for you.</p>`;
+      else if (m.i_voted) body = '<p style="font-weight:700;color:var(--green);margin:8px 0 0"><i class="fa-solid fa-circle-check"></i> Your vote is recorded.</p>' + heldBallotsHtml(m, p);
+      else if (!state.eligible) body = notEligible();
+      else body = `${ballotOpts(m, 'ballot-' + m.id)}
+        <button class="btn btn-pink" style="margin-top:10px" onclick="cast('${m.id}', this)"><i class="fa-solid fa-check-to-slot"></i> Vote</button>${heldBallotsHtml(m, p)}`;
+      return `<div class="card-lite" style="margin-bottom:14px">
+        <div style="display:flex;justify-content:space-between;gap:10px;align-items:flex-start"><h3 style="margin:0;font-size:1rem">${escapeHtml(m.title)}</h3>${chip}</div>
+        ${m.description ? `<p style="font-size:0.88rem;margin:6px 0 0;white-space:pre-line">${escapeHtml(m.description)}</p>` : ''}
+        ${m.state !== 'closed' ? `<p class="meta">${m.voted} of ${state.members} members have voted.</p>` : ''}
+        ${body}</div>`;
+    }
+
+    function meetingHtml() {
+      const list = motions.length ? motions.map(motionHtml).join('')
+        : `<p class="dim">No meeting votes yet. During the Assembly, the Board opens each vote here (for example: approve the budget) and you vote on the spot.</p>`;
+      return delegationHtml() + list;
+    }
+
+    /* ── Board ─────────────────────────────────────────────────────────── */
+    function memberOptions(exclude) {
+      return ((meetPx || px || {}).members || []).filter((m) => !exclude.includes(m.id))
+        .map((m) => `<option value="${m.id}">${escapeHtml(m.name)}</option>`).join('');
+    }
+
+    function boardHtml() {
+      const all = [...(el ? [el] : []), ...motions];
+      const open = all.filter((v) => v.state === 'open');
+      const pxList = (meetPx || px || {}).all || [];
+      return `<h4 style="margin:0 0 6px;font-size:0.95rem">Open a vote in the meeting</h4>
+        <div class="field"><input type="text" id="mTitle" maxlength="140" placeholder="Approval of the 2026 budget" /></div>
+        <div class="field" style="margin-top:8px"><textarea id="mDesc" rows="2" maxlength="2000" placeholder="What members approve (optional)"></textarea></div>
+        <p class="meta">Opens now with In favour / Against / Abstain. Close it when the discussion is over.</p>
+        <button class="btn btn-sm btn-pink" style="width:auto" onclick="openMotion(this)">Open the vote</button>
+
+        ${open.length ? `<h4 style="margin:20px 0 6px;font-size:0.95rem">Open now</h4>` + open.map((v) => `<div class="cand" style="display:flex;justify-content:space-between;gap:8px;align-items:center">
+            <span>${escapeHtml(v.title)} <span class="dim">· ${v.voted} voted</span></span>
+            <button class="btn btn-sm btn-outline" style="width:auto" onclick="closeVote('${v.id}')">Close</button></div>`).join('') : ''}
+
+        <h4 style="margin:20px 0 6px;font-size:0.95rem">Who voted (for the minutes)</h4>
+        <select id="recVote" style="width:100%">${all.map((v) => `<option value="${v.id}">${escapeHtml(v.title)}</option>`).join('')}</select>
+        <button class="btn btn-sm btn-outline no-print" style="width:auto;margin-top:8px" onclick="showRecord()">Show</button>
+        <div id="rec"></div>
+
+        <h4 style="margin:20px 0 6px;font-size:0.95rem">Delegations</h4>
+        ${pxList.map((x) => `<div class="cand" style="display:flex;justify-content:space-between;gap:8px;align-items:center">
+            <span><b>${escapeHtml(x.grantor)}</b> → ${escapeHtml(x.holder)}<span class="dim">${x.paper ? ' · paper' : ''}</span></span>
+            <button class="btn btn-sm btn-outline" style="width:auto" onclick="undelegate('${x.grantor_id}')">Remove</button></div>`).join('') || '<p class="meta">None yet.</p>'}
+        <p class="meta" style="margin-top:12px">Record a signed paper delegation:</p>
+        <select id="pxG" style="width:100%"><option value="">Member delegating…</option>${memberOptions([])}</select>
+        <select id="pxH" style="width:100%;margin-top:8px"><option value="">Member who votes for them…</option>${memberOptions([])}</select>
+        <button class="btn btn-sm btn-outline" style="width:auto;margin-top:8px" onclick="recordDelegation(this)">Record</button>`;
+    }
+
+    /* ── Actions ───────────────────────────────────────────────────────── */
     window.limit = (box) => {
       if (box.type !== 'checkbox') return;
-      if (document.querySelectorAll(`input[name="${box.name}"]:checked`).length > el.max_choices) {
-        box.checked = false; setAlert(alertEl(), `You can tick at most ${el.max_choices}.`, 'info');
+      const max = Number(box.dataset.max);
+      if (document.querySelectorAll(`input[name="${box.name}"]:checked`).length > max) {
+        box.checked = false; setAlert(alertEl(), `You can tick at most ${max}.`, 'info');
       }
     };
+    const voteById = (id) => (el && el.id === id ? el : motions.find((m) => m.id === id));
+    const picks = (name) => [...document.querySelectorAll(`input[name="${name}"]:checked`)].map((b) => b.value);
 
-    window.cast = async (btn) => {
-      const picked = [...document.querySelectorAll('input[name="ballot"]:checked')].map((b) => b.value);
-      const names = picked.map((p) => el.options.find((o) => o.id === p).label);
-      const msg = (picked.length ? 'You are voting for:\n\n' + names.join('\n') : 'You are sending a BLANK ballot.') +
-        '\n\nYour vote is secret and cannot be changed. Send it?';
-      if (!confirm(msg)) return;
+    window.cast = async (id, btn) => {
+      const v = voteById(id), picked = picks('ballot-' + id);
+      const names = picked.map((p) => v.options.find((o) => o.id === p).label);
+      if (!confirm((picked.length ? 'Your vote:\n\n' + names.join('\n') : 'You are sending a BLANK ballot.') + '\n\nSecret and cannot be changed. Send it?')) return;
       const restore = busy(btn, 'Sending…');
-      const { error } = await db.rpc('assembly_cast', { p_vote: el.id, p_options: picked });
+      const { error } = await db.rpc('assembly_cast', { p_vote: id, p_options: picked });
       restore();
       if (error) return fail(error);
       setAlert(alertEl(), 'Your vote is recorded. Thank you!', 'success');
+      load();
+    };
+    window.castFor = async (id, gid, btn) => {
+      const v = voteById(id), picked = picks('px-' + id + '-' + gid);
+      const g = (v === el ? px : pxm[id]).held.find((x) => x.id === gid);
+      const names = picked.map((p) => v.options.find((o) => o.id === p).label);
+      if (!confirm(`Vote FOR ${g.name}:\n\n${picked.length ? names.join('\n') : 'BLANK ballot'}\n\nSecret and cannot be changed. Send it?`)) return;
+      const restore = busy(btn, 'Sending…');
+      const { error } = await db.rpc('assembly_cast_proxy', { p_vote: id, p_grantor: gid, p_options: picked });
+      restore();
+      if (error) return fail(error);
+      setAlert(alertEl(), `The vote for ${escapeHtml(g.name)} is recorded.`, 'success');
       load();
     };
 
@@ -271,60 +357,67 @@
       load();
     };
 
-    window.castProxy = async (gid, btn) => {
-      const g = px.held.find((x) => x.id === gid);
-      const picked = [...document.querySelectorAll(`input[name="px-${gid}"]:checked`)].map((b) => b.value);
-      const names = picked.map((p) => el.options.find((o) => o.id === p).label);
-      if (!confirm(`Vote FOR ${g.name}:\n\n${picked.length ? names.join('\n') : 'BLANK ballot'}\n\nSecret and cannot be changed. Send it?`)) return;
-      const restore = busy(btn, 'Sending…');
-      const { error } = await db.rpc('assembly_cast_proxy', { p_vote: el.id, p_grantor: gid, p_options: picked });
-      restore();
-      if (error) return fail(error);
-      setAlert(alertEl(), `The vote for ${escapeHtml(g.name)} is recorded.`, 'success');
-      load();
-    };
-    window.proxyGive = async (btn) => {
+    window.delegate = async (btn) => {
       const h = document.getElementById('pxHolder').value;
       if (!h) return setAlert(alertEl(), 'Choose a member first.', 'info');
-      const name = px.members.find((m) => m.id === h).name;
-      if (!confirm(`Give your vote to ${name}? They will vote for you, secretly.`)) return;
+      const name = (meetPx || px).members.find((m) => m.id === h).name;
+      if (!confirm(`Delegate your vote to ${name}? They will vote for you on every vote of the meeting.`)) return;
       const restore = busy(btn, 'Saving…');
-      const { error } = await db.rpc('assembly_proxy_give', { p_vote: el.id, p_holder: h, p_grantor: null });
+      const { error } = await db.rpc('assembly_proxy_give_all', { p_holder: h, p_grantor: null });
       restore();
       if (error) return fail(error);
-      setAlert(alertEl(), `${escapeHtml(name)} can now vote for you. They got a notification.`, 'success');
+      setAlert(alertEl(), `${escapeHtml(name)} now votes for you. They got a notification.`, 'success');
       load();
     };
-    window.proxyRecord = async (btn) => {
+    window.recordDelegation = async (btn) => {
       const g = document.getElementById('pxG').value, h = document.getElementById('pxH').value;
       if (!g || !h) return setAlert(alertEl(), 'Choose both members.', 'info');
       const restore = busy(btn, 'Saving…');
-      const { error } = await db.rpc('assembly_proxy_give', { p_vote: el.id, p_holder: h, p_grantor: g });
+      const { error } = await db.rpc('assembly_proxy_give_all', { p_holder: h, p_grantor: g });
       restore();
       if (error) return fail(error);
-      setAlert(alertEl(), 'Proxy recorded. Keep the signed paper for the minutes.', 'success');
+      document.getElementById('pxG').value = ''; document.getElementById('pxH').value = '';
+      setAlert(alertEl(), 'Delegation recorded. Keep the signed paper for the minutes.', 'success');
       load();
     };
-    window.proxyWithdraw = async (gid) => {
-      if (!confirm('Cancel this proxy?')) return;
-      const { error } = await db.rpc('assembly_proxy_withdraw', { p_vote: el.id, p_grantor: gid || null });
+    window.undelegate = async (gid) => {
+      if (!confirm('Cancel this delegation? Votes already cast stay counted.')) return;
+      const { error } = await db.rpc('assembly_proxy_withdraw_all', { p_grantor: gid || null });
       if (error) return fail(error);
       load();
     };
 
-    window.closeVote = async () => {
-      if (!confirm('Close voting now? Nobody can vote after this, and the result is shown to all members.')) return;
-      const { error } = await db.rpc('assembly_vote_close', { p_vote: el.id });
+    window.openMotion = async (btn) => {
+      const title = document.getElementById('mTitle').value.trim();
+      if (!title) return setAlert(alertEl(), 'Write what members vote on.', 'info');
+      if (!confirm(`Open the vote "${title}" now? Every member who can vote gets a notification.`)) return;
+      const now = new Date();
+      const restore = busy(btn, 'Opening…');
+      const { error } = await db.rpc('assembly_vote_save', {
+        p_id: null, p_title: title, p_description: document.getElementById('mDesc').value,
+        p_kind: 'motion', p_seats: null, p_max_choices: 1, p_candidacy_closes_at: null,
+        p_opens_at: new Date(now.getTime() - 60000).toISOString(),
+        p_closes_at: new Date(now.getTime() + 4 * 3600000).toISOString(),
+      });
+      restore();
+      if (error) return fail(error);
+      setAlert(alertEl(), 'The vote is open. Members vote in the Meeting tab.', 'success');
+      tab = 'meeting'; load();
+    };
+    window.closeVote = async (id) => {
+      if (!confirm('Close this vote now? Nobody can vote after this, and the result is shown to all members.')) return;
+      const { error } = await db.rpc('assembly_vote_close', { p_vote: id });
       if (error) return fail(error);
       load();
     };
     window.showRecord = async () => {
-      const { data, error } = await db.rpc('assembly_vote_record', { p_vote: el.id });
+      const id = document.getElementById('recVote').value;
+      const { data, error } = await db.rpc('assembly_vote_record', { p_vote: id });
       if (error) return fail(error);
-      const voted = new Set(data.voters.map((w) => w.name));
-      document.getElementById('rec').innerHTML = `<div style="margin-top:14px;font-size:0.85rem;line-height:1.6">
-        <b>Members entitled to vote (${data.roll.length}):</b><br>${data.roll.map(escapeHtml).join(', ') || 'none'}<br><br>
-        <b>Voted (${data.voters.length}):</b><br>${data.voters.map((w) => escapeHtml(w.name) + ' · ' + when(w.at)).join('<br>') || 'nobody yet'}<br><br>
+      const voted = new Set(data.voters.map((w) => w.name.replace(/ \(by proxy:.*$/, '')));
+      document.getElementById('rec').innerHTML = `<div style="margin-top:12px;font-size:0.85rem;line-height:1.6">
+        <b>Entitled to vote (${data.roll.length}):</b><br>${data.roll.map(escapeHtml).join(', ') || 'none'}<br><br>
+        <b>Voted (${data.voters.length}):</b><br>${data.voters.map((w) => escapeHtml(w.name) + ' · ' + hm(w.at)).join('<br>') || 'nobody yet'}<br><br>
         <b>Did not vote:</b><br>${data.roll.filter((n) => !voted.has(n)).map(escapeHtml).join(', ') || 'none'}<br>
         <span class="dim">Who voted is recorded; how each member voted is not, by design.</span><br>
         <button class="btn btn-sm btn-outline no-print" style="width:auto;margin-top:10px" onclick="window.print()">Print for the minutes</button></div>`;
@@ -334,8 +427,12 @@
       me = await requireAuth();
       document.getElementById('headerAvatar').innerHTML = renderUserAvatarHtml(me, 36);
       await load();
-      // Voting opens and closes by the clock: refresh the state every minute.
-      setInterval(() => { if (!document.querySelector('#pane input:checked, #pane textarea:focus, #pane details[open], #pane select:focus') && !(document.getElementById('pxG')?.value || document.getElementById('pxH')?.value)) load(); }, 60000);
+      // Votes open and close during the meeting: refresh every 30 s unless the member is mid-ballot.
+      setInterval(() => {
+        const busyNow = document.querySelector('#pane input:checked, #pane input:focus, #pane textarea:focus, #pane select:focus, #pane details[open]')
+          || document.getElementById('mTitle')?.value || document.getElementById('pxG')?.value || document.getElementById('pxH')?.value;
+        if (!busyNow) load();
+      }, 30000);
     })();
   </script>
 </body>
