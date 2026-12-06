@@ -969,6 +969,10 @@ Motto: "Live globally, connect locally."
       });
       if (error) { el.innerHTML = fail(error.message); return; }
       cache.events = data || [];
+      // Which nights the Board put on Home (097). Without the migration: none.
+      const pins = await db.rpc('home_pins', {
+        p_from: iso(new Date()), p_to: iso(new Date(Date.now() + 42 * 86400000)) });
+      cache.homePins = new Set((pins.data || []).map(r => `${r.event_id}|${r.event_date}`));
     }
 
     const head = eventsSubNav();
@@ -998,6 +1002,10 @@ Motto: "Live globally, connect locally."
               ${escapeHtml((e.start_time || '').slice(0, 5))}${doors} · ${escapeHtml(e.venue_name || '')} · ${e.going_count} going
             </div>
           </div>
+          ${(() => { const on = cache.homePins && cache.homePins.has(`${e.event_id}|${e.event_date}`);
+            return `<button type="button" class="btn ${on ? 'btn-pink' : 'btn-outline'} mini" title="Show this night's poster on Home"
+                    onclick="toggleHomePin(${jsArg(e.event_id)}, ${jsArg(e.event_date)}, ${!on})">
+              <i class="fa-${on ? 'solid' : 'regular'} fa-star"></i> Home</button>`; })()}
           <button type="button" class="btn btn-outline mini" onclick="editEvent('${e.event_id}')">Edit</button>
           <button type="button" class="btn btn-outline mini"
                   onclick="cancelNight(${jsArg(e.event_id)}, ${jsArg(e.event_date)}, ${jsArg(e.title)})">
@@ -1006,6 +1014,8 @@ Motto: "Live globally, connect locally."
         </div>`;
       }).join('') + `</div>
       <p class="dim" style="font-size:0.76rem;margin-top:10px">
+        <b>★ Home</b> puts that night's poster on the app's Home (two at most, the earliest first).
+        With no star, Home shows the next two events.<br>
         Cancelling removes that one night only — the weekly event keeps running.
         Edit changes the event itself, so for a weekly night it changes every future week.
       </p>`;
@@ -1021,6 +1031,15 @@ Motto: "Live globally, connect locally."
   }
 
   function setEventsView(v) { eventsView = v; render(); }
+
+  async function toggleHomePin(eventId, date, on) {
+    const { error } = await db.rpc('set_home_pin', { p_event_id: eventId, p_date: date, p_on: on });
+    if (error) { alert('Could not change Home: ' + error.message); return; }
+    const k = `${eventId}|${date}`;
+    if (!cache.homePins) cache.homePins = new Set();
+    on ? cache.homePins.add(k) : cache.homePins.delete(k);
+    render();
+  }
 
   function newEvent() {
     editing = { one_off_date: '', start_time: '21:00', category: 'social' };

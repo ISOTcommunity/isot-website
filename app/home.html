@@ -542,6 +542,7 @@
     // "next event" on the home screen cannot drift from what events.html shows.
     let EVENTS_DATA = [];
 
+    let HOME_PINS = new Set();   // nights the Board pinned to Home (097)
     const CATEGORY_LOGO = {
       karaoke: '../assets/LOGOS/Karaoke.png',
       social:  '../assets/LOGOS/Tog.jpeg',
@@ -589,6 +590,9 @@
           registerLabel: e.register_label || null,
         };
       });
+
+      const { data: pins } = await db.rpc('home_pins', { p_from: iso(today), p_to: iso(to) });
+      HOME_PINS = new Set((pins || []).map(r => `${r.event_id}|${r.event_date}`));
 
       const { data: mine } = await db.rpc('my_rsvps', { p_from: iso(today), p_to: iso(to) });
       userRsvps = {};
@@ -765,7 +769,11 @@
       // 27 Oct 2026). The weekly nights stay right behind it.
       const weekOut = new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10);
       const special = upcoming.find(e => e.registerUrl && e.date <= weekOut);
-      const next = (special ? [special, ...upcoming.filter(e => e !== special)] : upcoming).slice(0, 2);   // two events only: Home was crowded
+      let next = (special ? [special, ...upcoming.filter(e => e !== special)] : upcoming);
+      // The Board's choice (Admin → Events → ★ Home) comes first; free slots keep the default order.
+      const pinned = upcoming.filter(e => HOME_PINS.has(e.id));
+      if (pinned.length) next = [...pinned, ...next.filter(e => !HOME_PINS.has(e.id))];
+      next = next.slice(0, 2);   // two events only: Home was crowded   // two events only: Home was crowded
 
       if (!next.length) { el.hidden = true; return; }
 
