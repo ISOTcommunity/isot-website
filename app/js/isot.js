@@ -1156,6 +1156,91 @@ function getUnreadNotificationsCount() {
   return localNotifications.filter(n => !n.read).length;
 }
 
+// Invite connected friends to one night. Shared by Home and the event page (Events has its
+// own older sheet). fromName goes into the notification text.
+async function openInviteSheet(eventTitle, eventId, eventDate, fromName) {
+  const myId = window.__isotProfileId;
+  if (!myId) return;
+
+  let sheet = document.getElementById('inviteSheet');
+  if (!sheet) {
+    sheet = document.createElement('div');
+    sheet.className = 'modal-backdrop';
+    sheet.id = 'inviteSheet';
+    sheet.addEventListener('click', (e) => { if (e.target === sheet) sheet.classList.remove('active'); });
+    sheet.innerHTML = `
+      <div class="modal-sheet">
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px">
+          <div>
+            <div class="eyebrow"><i class="fa-solid fa-paper-plane text-pink"></i> Invite friends</div>
+            <h3 style="font-size:1.1rem;color:#FFF;margin-top:2px" id="inviteSheetTitle"></h3>
+          </div>
+          <button type="button" data-close aria-label="Close" style="background:transparent;border:none;color:var(--text-muted);font-size:1.3rem;cursor:pointer;padding:6px"><i class="fa-solid fa-xmark"></i></button>
+        </div>
+        <div id="inviteSheetList" style="display:flex;flex-direction:column;gap:10px;max-height:55vh;overflow-y:auto"></div>
+      </div>`;
+    document.body.appendChild(sheet);
+    sheet.querySelector('[data-close]').addEventListener('click', () => sheet.classList.remove('active'));
+  }
+
+  const list = document.getElementById('inviteSheetList');
+  document.getElementById('inviteSheetTitle').textContent = `Invite to ${eventTitle}`;
+  list.innerHTML = '<div class="spinner" style="margin:20px auto"></div>';
+  sheet.classList.add('active');
+
+  const { data: fRows, error } = await db.from('friendships').select('user_id, friend_id')
+    .eq('status', 'connected').or(`user_id.eq.${myId},friend_id.eq.${myId}`);
+  const ids = (fRows || []).map(f => (f.user_id === myId ? f.friend_id : f.user_id));
+  const { data: people } = ids.length
+    ? await db.from('member_directory').select('*').in('id', ids)
+    : { data: [] };
+
+  if (error) {
+    list.innerHTML = `<p class="dim" style="font-size:0.85rem">Could not load your friends (${escapeHtml(error.message)}).</p>`;
+    return;
+  }
+  if (!people || !people.length) {
+    list.innerHTML = `
+      <div class="card card-glass" style="text-align:center;padding:24px">
+        <i class="fa-solid fa-user-group text-pink" style="font-size:1.6rem;margin-bottom:10px"></i>
+        <p class="dim" style="font-size:0.85rem;margin-bottom:14px">No friends yet. Add people in the Network first, then invite them here.</p>
+        <a href="network.html" class="btn btn-sm btn-pink" style="width:auto;display:inline-flex;padding:7px 16px;font-size:0.82rem">
+          <i class="fa-solid fa-users"></i> Go to Network</a>
+      </div>`;
+    return;
+  }
+
+  list.innerHTML = people.map(f => `
+    <div class="card card-glass" style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px 14px;margin:0">
+      <div style="display:flex;align-items:center;gap:12px;min-width:0">
+        ${renderUserAvatarHtml(f, 40)}
+        <div style="min-width:0">
+          <div style="font-weight:700;color:#FFF;font-size:0.9rem">${escapeHtml(f.full_name || 'Member')}</div>
+          <div class="dim" style="font-size:0.75rem">${escapeHtml(f.university || '')}</div>
+        </div>
+      </div>
+      <button type="button" class="btn btn-sm btn-pink" data-friend="${escapeHtml(f.id)}"
+              style="width:auto;padding:7px 14px;font-size:0.8rem;flex-shrink:0"><i class="fa-solid fa-envelope"></i> Invite</button>
+    </div>`).join('');
+
+  list.onclick = async (e) => {
+    const btn = e.target.closest('button[data-friend]');
+    if (!btn || btn.disabled) return;
+    btn.disabled = true;
+    btn.innerHTML = '<span class="spinner"></span>';
+    const res = await sendNotification(btn.dataset.friend, 'event_invite', `Event invitation: ${eventTitle}`,
+      `${fromName || 'A friend'} invited you to ${eventTitle}.`, eventId, eventDate);
+    if (!res || !res.ok) {
+      btn.disabled = false;
+      btn.innerHTML = '<i class="fa-solid fa-rotate-right"></i> Try again';
+      alert('Could not send that invite: ' + ((res && res.error) || 'unknown error'));
+      return;
+    }
+    btn.className = 'btn btn-sm btn-outline';
+    btn.innerHTML = '<i class="fa-solid fa-check text-green"></i> Invited';
+  };
+}
+
 function sendNotification(recipientId, type, title, message, eventId = null, eventDate = null) {
   const currentProfileId = window.__isotProfileId || null;
   const notif = {

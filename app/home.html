@@ -830,6 +830,10 @@
                  class="btn btn-sm btn-outline" style="width:auto;padding:8px 16px;font-size:0.84rem;display:inline-flex">
                 <i class="fa-solid fa-comments"></i> Chat
               </a>
+              <button type="button" class="btn btn-sm btn-outline" style="width:auto;padding:8px 16px;font-size:0.84rem"
+                      onclick="openInviteSheet(${jsArg(lead.title)}, ${jsArg(lead.eventId)}, ${jsArg(lead.date)}, ${jsArg(meProfile && meProfile.full_name)})">
+                <i class="fa-solid fa-paper-plane"></i> Invite
+              </button>
               ${lead.registerUrl ? `
                 <a href="${escapeHtml(lead.registerUrl)}" target="_blank" rel="noopener noreferrer"
                    class="btn btn-sm btn-outline" style="width:auto;padding:8px 16px;font-size:0.84rem;display:inline-flex">
@@ -866,6 +870,11 @@
                style="width:auto;padding:7px 12px;font-size:0.8rem;flex-shrink:0;display:inline-flex">
               <i class="fa-solid fa-comments"></i>
             </a>
+            <button type="button" class="btn btn-sm btn-outline" aria-label="Invite friends to ${escapeHtml(e.title)}"
+                    style="width:auto;padding:7px 12px;font-size:0.8rem;flex-shrink:0"
+                    onclick="openInviteSheet(${jsArg(e.title)}, ${jsArg(e.eventId)}, ${jsArg(e.date)}, ${jsArg(meProfile && meProfile.full_name)})">
+              <i class="fa-solid fa-paper-plane"></i>
+            </button>
           </div>
           <div class="home-extra" data-occ="${e.id}" style="padding:0 16px 14px"></div>
         </div>`).join('')}
