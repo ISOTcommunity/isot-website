@@ -150,7 +150,7 @@
         <div id="attendees"><div class="spinner" style="margin:16px auto"></div></div>
       </div>
 
-      <div class="card card-glass" style="margin-top:12px">
+      <div class="card card-glass" id="chat" style="margin-top:12px;scroll-margin-top:80px">
         <div class="eyebrow" style="margin-bottom:6px">Chat</div>
         <p class="dim" style="font-size:0.8rem;margin-bottom:10px">Meeting up before? Coming alone? Say it here. Members only; closes the day after.</p>
         <div id="thread"><div class="spinner" style="margin:16px auto"></div></div>
@@ -167,6 +167,10 @@
 
     loadAttendees();
     initThread();
+    if (location.hash === '#chat' && !render.scrolled) {
+      render.scrolled = true;
+      document.getElementById('chat').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
     loadExtra();
   }
 
