@@ -336,7 +336,9 @@
         });
         const icon = n.type === 'event_invite'
           ? 'fa-solid fa-envelope-open-text text-pink'
-          : 'fa-solid fa-user-plus text-green';
+          : n.type === 'event_comment'
+            ? 'fa-solid fa-comments text-pink'
+            : 'fa-solid fa-user-plus text-green';
 
         return `
         <div class="card card-glass" style="margin-bottom:12px;padding:16px;${n.read ? '' : 'border-left:2px solid var(--pink);'}">
@@ -364,6 +366,11 @@
             ` : ''}
 
             ${n.type === 'event_invite' ? renderInviteActions(n) : ''}
+            ${n.type === 'event_comment' && n.event_id ? `
+              <a class="btn btn-sm btn-pink" style="width:auto;padding:5px 14px;font-size:0.78rem;display:inline-flex"
+                 href="event.html?e=${encodeURIComponent(n.event_id.split('|')[0])}&d=${encodeURIComponent(n.event_date || n.event_id.split('|')[1] || '')}">
+                <i class="fa-solid fa-comments"></i> Open chat
+              </a>` : ''}
           </div>
         </div>`;
       }).join('');

@@ -21,6 +21,22 @@
       background: rgba(255,255,255,0.04); padding:14px 16px;
       border-radius: 12px 12px 26px 12px; margin-top:14px;
     }
+    /* Thread under the event */
+    .cmt { display:flex; gap:10px; padding:10px 0; border-top:1px solid rgba(255,255,255,0.06); }
+    .cmt:first-child { border-top:none; }
+    .cmt-body { flex:1; min-width:0; }
+    .cmt-head { display:flex; align-items:baseline; gap:8px; font-size:0.8rem; }
+    .cmt-head b { color:#FFF; font-weight:600; }
+    .cmt-text { color:var(--text-muted); font-size:0.9rem; line-height:1.45; white-space:pre-wrap; overflow-wrap:anywhere; margin-top:2px; }
+    .cmt-actions { display:flex; flex-wrap:wrap; gap:6px; margin-top:6px; align-items:center; }
+    .rx { background:rgba(255,255,255,0.06); border:1px solid transparent; color:#FFF; border-radius:999px;
+          padding:3px 9px; font-size:0.8rem; cursor:pointer; min-height:28px; }
+    .rx.mine { border-color:var(--pink); background:rgba(255,46,136,0.14); }
+    .rx-add, .cmt-link { background:transparent; border:none; color:var(--text-dim); font-size:0.78rem; cursor:pointer; padding:4px 6px; min-height:28px; }
+    .rx-pick { display:none; gap:4px; }
+    .rx-pick.on { display:inline-flex; }
+    #cmtInput { width:100%; min-height:44px; resize:vertical; border-radius:12px; padding:10px 12px;
+                background:rgba(255,255,255,0.05); border:1px solid var(--border-light); color:#FFF; font:inherit; font-size:0.9rem; }
   </style>
 </head>
 <body>
@@ -132,9 +148,25 @@
       <div class="card card-glass" style="margin-top:12px">
         <div class="eyebrow" style="margin-bottom:10px">Who's going</div>
         <div id="attendees"><div class="spinner" style="margin:16px auto"></div></div>
+      </div>
+
+      <div class="card card-glass" style="margin-top:12px">
+        <div class="eyebrow" style="margin-bottom:6px">Chat</div>
+        <p class="dim" style="font-size:0.8rem;margin-bottom:10px">Meeting up before? Coming alone? Say it here. Members only; closes the day after.</p>
+        <div id="thread"><div class="spinner" style="margin:16px auto"></div></div>
+        <form id="cmtForm" style="margin-top:10px" hidden>
+          <textarea id="cmtInput" maxlength="500" rows="2" placeholder="I'm going around 21:00, anyone want to meet first?" aria-label="Write a comment"></textarea>
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px">
+            <span class="dim" id="cmtCount" style="font-size:0.72rem">0 / 500</span>
+            <button type="submit" id="cmtSend" class="btn btn-sm btn-pink" style="width:auto;padding:8px 18px;font-size:0.84rem">
+              <i class="fa-solid fa-paper-plane"></i> Post</button>
+          </div>
+          <div id="cmtAlert"></div>
+        </form>
       </div>`;
 
     loadAttendees();
+    initThread();
     loadExtra();
   }
 
@@ -211,6 +243,101 @@
     el.innerHTML = (data && data.length)
       ? data.map(m => renderMemberCardHtml(m, m.id === me.id)).join('')
       : '<p class="dim" style="font-size:0.85rem">Nobody yet. Be the first.</p>';
+  }
+
+  // ── Chat thread under the event (099) ──────────────────────────────────
+  // Rendered with data-* ids and one delegated listener: no member text ever goes into
+  // an inline handler.
+  const EMOJIS = ['👋', '🔥', '🙌', '😂', '❤️'];
+
+  function initThread() {
+    const form = document.getElementById('cmtForm');
+    const input = document.getElementById('cmtInput');
+    input.addEventListener('input', () => {
+      document.getElementById('cmtCount').textContent = `${input.value.length} / 500`;
+    });
+    form.addEventListener('submit', (e) => { e.preventDefault(); postComment(); });
+    document.getElementById('thread').addEventListener('click', onThreadClick);
+    loadThread();
+  }
+
+  async function loadThread() {
+    const el = document.getElementById('thread');
+    if (!el) return;
+    const { data, error } = await db.rpc('event_thread', { p_event_id: ev.event_id, p_date: ev.event_date });
+    if (error) {
+      el.innerHTML = `<p class="dim" style="font-size:0.85rem">The chat could not load (${escapeHtml(error.message)}).</p>`;
+      return;
+    }
+    const list = data.comments || [];
+    document.getElementById('cmtForm').hidden = !data.open;
+    el.innerHTML = list.length ? list.map(renderComment).join('')
+      : `<p class="dim" style="font-size:0.85rem">${data.open ? 'No messages yet. Start it.' : 'This chat is closed.'}</p>`;
+    if (!data.open && list.length) el.insertAdjacentHTML('beforeend',
+      '<p class="dim" style="font-size:0.78rem;margin-top:8px">This chat is closed.</p>');
+  }
+
+  function renderComment(c) {
+    const when = new Date(c.created_at).toLocaleString([], { weekday:'short', hour:'2-digit', minute:'2-digit' });
+    const rx = (c.reactions || []).map(r =>
+      `<button type="button" class="rx ${r.mine ? 'mine' : ''}" data-act="react" data-id="${escapeHtml(c.id)}" data-emoji="${escapeHtml(r.emoji)}"
+               aria-label="${escapeHtml(r.emoji)} ${r.count}, tap to ${r.mine ? 'remove yours' : 'add yours'}">${escapeHtml(r.emoji)} ${r.count}</button>`).join('');
+    return `
+      <div class="cmt">
+        ${renderUserAvatarHtml(c.author, 34)}
+        <div class="cmt-body">
+          <div class="cmt-head"><b>${escapeHtml(c.author.full_name || 'Member')}</b><span class="dim">${escapeHtml(when)}</span></div>
+          <div class="cmt-text">${escapeHtml(c.body)}</div>
+          <div class="cmt-actions">
+            ${rx}
+            <button type="button" class="rx-add" data-act="pick" data-id="${escapeHtml(c.id)}" aria-label="Add a reaction"><i class="fa-regular fa-face-smile"></i> +</button>
+            <span class="rx-pick" id="pick_${escapeHtml(c.id)}">
+              ${EMOJIS.map(e => `<button type="button" class="rx" data-act="react" data-id="${escapeHtml(c.id)}" data-emoji="${e}">${e}</button>`).join('')}
+            </span>
+            ${c.can_delete ? `<button type="button" class="cmt-link" data-act="delete" data-id="${escapeHtml(c.id)}">Delete</button>` : ''}
+            ${c.mine ? '' : `<button type="button" class="cmt-link" data-act="report" data-id="${escapeHtml(c.id)}">Report</button>`}
+          </div>
+        </div>
+      </div>`;
+  }
+
+  async function onThreadClick(e) {
+    const btn = e.target.closest('button[data-act]');
+    if (!btn) return;
+    const id = btn.dataset.id;
+    if (btn.dataset.act === 'pick') {
+      document.getElementById('pick_' + id)?.classList.toggle('on');
+    } else if (btn.dataset.act === 'react') {
+      btn.disabled = true;
+      const { error } = await db.rpc('toggle_comment_reaction', { p_comment_id: id, p_emoji: btn.dataset.emoji });
+      if (error) alert('Could not react: ' + error.message);
+      loadThread();
+    } else if (btn.dataset.act === 'delete') {
+      if (!confirm('Delete this message?')) return;
+      const { error } = await db.rpc('delete_event_comment', { p_comment_id: id });
+      if (error) alert('Could not delete: ' + error.message);
+      loadThread();
+    } else if (btn.dataset.act === 'report') {
+      const reason = prompt('Report this message to the Board. What is wrong with it? (optional)');
+      if (reason === null) return;
+      const { error } = await db.rpc('report_event_comment', { p_comment_id: id, p_reason: reason });
+      alert(error ? 'Could not send the report: ' + error.message : 'Thanks. The Board will look at it.');
+    }
+  }
+
+  async function postComment() {
+    const input = document.getElementById('cmtInput');
+    const alertEl = document.getElementById('cmtAlert');
+    const body = input.value.trim();
+    setAlert(alertEl, '');
+    if (!body) return;
+    const restore = busy(document.getElementById('cmtSend'), 'Posting…');
+    const { error } = await db.rpc('post_event_comment', { p_event_id: ev.event_id, p_date: ev.event_date, p_body: body });
+    restore();
+    if (error) { setAlert(alertEl, error.message); return; }
+    input.value = '';
+    document.getElementById('cmtCount').textContent = '0 / 500';
+    loadThread();
   }
   </script>
 </body>
