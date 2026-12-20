@@ -932,7 +932,7 @@
               <b>${escapeHtml(data.label)}</b>
               <span class="dim" style="display:block;font-size:0.78rem">${data.mine ? "You're on the list. Pay at the bar." : soldOut ? 'Sold out' : 'Tap to reserve yours'}</span>
             </span>
-            ${left === null ? '' : `<span style="text-align:center"><b style="color:${left ? '#FFF' : 'var(--pink)'}">${left}</b><span class="dim" style="display:block;font-size:0.62rem">of ${data.cap} left</span></span>`}
+            ${left === null ? '' : `<span style="text-align:center"><b style="color:${left ? '#FFF' : 'var(--pink)'}">${left}</b><span class="dim" style="display:block;font-size:0.62rem">left</span></span>`}
           </button>`;
       }
     }
